@@ -364,3 +364,102 @@ If you find Curator useful, please consider citing us!
   howpublished = {\url{https://github.com/bespokelabsai/curator}}
 }
 ```
+
+# NiFi Data Synthesis Operator (QA Generation)
+
+This project implements a data synthesis pipeline as a NiFi-executable operator using Python and Hatch. It converts seeds (keywords, text, or table rows) into high-quality QA pairs using retrieval-augmented generation and automated evaluation.
+
+## Highlights
+- Input: keywords / text / table rows (JSON payload)
+- Retrieval: Elasticsearch (optional) or local JSONL corpus
+- Knowledge base: chunked evidence from retrieved documents
+- Topic tree: topics & subtopics per seed
+- Generation: LLM (OpenAI) or local mock
+- Evaluation: BLEU-lite + Jaccard; optional LLM judge (stub)
+- Output: JSON structure with QA items and metrics
+
+## Architecture
+1. Preprocess + Synonym expansion (domain dictionary + default synonyms)
+2. Retrieval
+   - Elasticsearch (BM25) if `ELASTICSEARCH_URL` provided
+   - Fallback to local JSONL corpus via `SYNTH_LOCAL_CORPUS_JSONL`
+3. Knowledge base building (sentence chunking)
+4. Topic & subtopic generation per seed
+5. QA generation grounded on top-k evidence
+6. Automatic evaluation and thresholding
+7. Output capping and formatting
+
+## JSON I/O Contract
+Input (STDIN):
+```json
+{
+  "seeds": [
+    {"id": "1", "type": "keyword", "content": "价格 优惠"},
+    {"id": "2", "type": "text", "content": "我们的产品支持云端部署，功能丰富..."}
+  ],
+  "config": {
+    "retrieval": {"elasticsearch_url": null, "elasticsearch_index": null, "top_k": 20, "rerank_k": 8},
+    "topics": {"max_topics": 5, "max_subtopics_per_topic": 3},
+    "generation": {"qa_per_seed": 3, "model": null},
+    "evaluation": {"min_bleu": 0.1, "min_semantic_sim": 0.5},
+    "max_total_output": 50
+  }
+}
+```
+Output (STDOUT):
+```json
+{
+  "qas": [
+    {
+      "seed_id": "1",
+      "topic": "价格",
+      "subtopic": "子主题1",
+      "question": "...",
+      "answer": "...",
+      "evidence": [ {"doc_id": "...", "chunk": "..."} ],
+      "metrics": {"bleu_lite": 0.3, "semantic_sim": 0.7}
+    }
+  ],
+  "diagnostics": {"num_seeds": 2, "num_outputs": 6, "used_elasticsearch": false, "has_local_corpus": false}
+}
+```
+
+## Local Run
+```bash
+echo '{"seeds":[{"id":"1","type":"keyword","content":"价格 优惠"}],"config":{"generation":{"qa_per_seed":2}}}' | python -m nifi_data_synth.cli run
+```
+
+## NiFi Integration (ExecuteStreamCommand)
+- Processor: ExecuteStreamCommand
+- Command Path: path to `nifi-synth` (or `python`)
+- Command Arguments: if using module
+  - `-m nifi_data_synth.cli run`
+- Working Directory: project venv or location where package is installed
+- Argument Delimiter: default
+- Environment Variables (optional):
+  - `ELASTICSEARCH_URL`, `ELASTICSEARCH_INDEX`
+  - `SYNTH_LOCAL_CORPUS_JSONL` path to a JSONL corpus for fallback retrieval
+  - `OPENAI_API_KEY` if using LLM
+
+The processor reads FlowFile content (JSON as above) and writes the synthesized result as FlowFile content.
+
+## Install with Hatch
+```bash
+pip install hatch
+hatch env create
+hatch run run  # equals: nifi-synth run (reads STDIN)
+```
+
+## Configuration Notes
+- Retrieval thresholds and counts: `retrieval.top_k`, `retrieval.rerank_k`, `retrieval.min_score`
+- Generation: `generation.qa_per_seed`, `generation.model` (OpenAI), `generation.temperature`
+- Evaluation thresholds: `evaluation.min_bleu`, `evaluation.min_semantic_sim`
+- Cap total results: `max_total_output`
+
+## Extending
+- Plug in vector retrieval and re-ranking (e.g., sentence-transformers)
+- Add LLM judge (pairwise comparison or instruction-following judge)
+- Add de-duplication (MinHash/SimHash) and toxicity checks
+
+## License
+MIT
